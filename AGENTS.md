@@ -19,12 +19,16 @@ npm run invite:admin:dev [email]      # invitación ADMIN en BD dev
 npm run invite:admin:prod [email]     # invitación ADMIN en BD prod (.env.production): primer admin de prod
 npm run user:admin:dev <email>        # hace ADMIN a un usuario existente (user:admin:prod en prod)
 
+# Cuentas cerradas con saldo (anteriores a exigir saldo 0): las deja a 0 con un ADJUSTMENT
+npm run accounts:settle:dev           # simulación, solo lectura (accounts:settle:prod en prod)
+npm run accounts:settle:dev:execute   # lo aplica (copia JSON en scripts/imports/); en prod, solo con confirmación del usuario
+
 # Ejecutar
 npm run start:dev     # desarrollo con hot reload (BD dev)
 npm run build         # build de producción
 
 # Tests
-npm test              # tests unitarios (264 tests, sin BD)
+npm test              # tests unitarios (268 tests, sin BD)
 npm run test:e2e      # tests e2e (BD dev + seed; abortan si apuntan a prod)
 npm run test:cov      # coverage
 
@@ -189,7 +193,7 @@ Variables (ver `.env.example`): `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET`, `JWT
 
 | Tipo Test | Comando            | Notas                                               |
 | --------- | ------------------ | --------------------------------------------------- |
-| Unit      | `npm test`         | 264 tests, no requiere BD (los corre la CI en cada PR) |
+| Unit      | `npm test`         | 268 tests, no requiere BD (los corre la CI en cada PR) |
 | E2E       | `npm run test:e2e` | BD dev con seed; abortan si `DATABASE_URL` contiene `PROD_DB_REF` |
 | Coverage  | `npm run test:cov` | Salida en `coverage/`                               |
 
