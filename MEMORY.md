@@ -1,14 +1,13 @@
 # MEMORY.md - Cushqui Backend
 
 ## Estado actual
-- **Tests**: unitarios 231/231 ✅ · e2e 107/107 ✅ (2026-11-18). En dev conviven `test@roto.com` y el seed `test@cushqui.local` (ADMIN) + usuarios de e2e
+- **Tests**: unitarios 268/268 ✅ · e2e 116/116 ✅ (2026-12-13). En dev conviven `test@roto.com` y el seed `test@cushqui.local` (ADMIN) + usuarios de e2e
 - Repo en GitHub (`main` producción en Vercel región `dub1`, `dev` por defecto). Producción: `https://cushqui-backend.vercel.app`
 - Importación Excel en dev completada (`test@roto.com`, luego con datos de prueba). **Carga en producción** (`--prod`, fusionado en `main`): pendiente de que el usuario se registre en la app y lance `npm run import:prod:execute` (~40 min estimados). Tras fusionar la rama de invitaciones, antes: `npm run invite:admin:prod <email>` y registrarse con ese código
 - Fusionados en `dev`/`main`: invitaciones, `NOTIFICATION`, token de integración SHA256, e2e con cuentas propias, `expenseWords`/`incomeWords` por integración NOTIFICATION (obligatorias; ambas listas → N/A). Frontend: pedir y editar las dos listas
 - `feature/interface-chages` fusionada en `dev` y `main` (PR #23, #24): visibilidad de cuentas, `CLOSING`, convertir en transferencia. Frontend: leer y editar `visibleInList`/`balanceVisible`; mostrar `CLOSING`; botón "Es una transferencia"
-- **Rama actual `fix/import-events-numbers`**: importe de notificación con miles y símbolo delante. Seguimiento en `docs/fix/import-events-numbers/Following.md`
+- `fix/import-events-numbers` fusionada en `dev` y `main` (PR #25, #26). **Rama actual `feat/changes-stadistics`**: `GET /statistics/overview` para la página Estadísticas. Seguimiento en `docs/feat/changes-stadistics/Following.md`. Ideas aplazadas en `docs/pending.md` (local)
 - Pendiente: decidir la estrategia de e2e (propuesta: BD de test aparte + usuario propio por suite)
-- `Task1.md` eliminado del historial; quedan `refs/original` locales y copia en `%TEMP%\cushqui-history-backup-20261014-191722\` (limpieza pendiente, ofrecida)
 
 ## Decisiones y porque
 
@@ -31,10 +30,11 @@
 | Token de integración en SHA256 (no bcrypt) | Es aleatorio de 256 bits: no necesita hash lento y permite buscarlo por índice. Tokens antiguos de prod sin uso (confirmado por el usuario). |
 | Registro por invitación: códigos en BD (hash SHA256, un uso, 7 días, email opcional), admin por `User.role` | Elegido por el usuario. Código validado antes que el email (no revela emails); ADMIN solo vía script (bootstrap). |
 | Editar transacción: se valida el resultado final (tipo + categoría) y el saldo se revierte y reaplica | Pedido del usuario: gasto 20 → ingreso 20 lleva el saldo de 60 a 100. |
-| Cerrar cuenta solo con saldo 0 y `CLOSING`; sin historial, borrado real; cierre definitivo (`isActive` fuera de `PATCH`) | Elegido por el usuario. Una cuenta cerrada no admite cambios de saldo, para que siga en 0. Sin relleno: las inactivas antiguas no tienen `CLOSING` y conservan su saldo. |
+| Cerrar cuenta solo con saldo 0 y `CLOSING`; sin historial, borrado real; cierre definitivo (`isActive` fuera de `PATCH`) | Elegido por el usuario. Una cuenta cerrada no admite cambios de saldo, para que siga en 0. Las inactivas antiguas no tienen `CLOSING`; las que conservan saldo se dejan a 0 con `accounts:settle:*` (2026-12-13: 26 ajustadas en dev, 0 en prod). |
 | Convertir transacción en `TRANSFER` por acción explícita (`convert-to-transfer`), con una o las dos notificaciones | Elegido por el usuario. Automático daría falsos positivos; una categoría seguiría contando como gasto. Sin deshacer: los movimientos no se borran. |
 | Importe de notificación: el último separador decide (1–2 cifras decimales, 3+ miles); `€`/`EUR` antes o después | Revolut envió `1.190 €` y se guardó 1.19. Las palabras del usuario clasifican; el importe debe salir de cualquier formato. `DECIMAL(19,4)` se mantiene (redondeo solo al mostrar). |
 | Historial por rama en `docs/<rama>/Following.md` (sin versionar) y commits `TXX` al aprobar cada tarea | Pedido del usuario: `MEMORY.md` es global; `Following.md` guía los cambios de una rama hasta cerrarla. Regla en `AGENTS.md`. |
+| `GET /statistics/overview`: saldos hacia atrás desde el actual, agregado en SQL, con cuentas cerradas | Contrato del usuario: el frontend calculaba mal el saldo inicial sin transferencias, ajustes ni aperturas. Sin índice nuevo: un año con comparación tarda ~0,4 s en dev. |
 
 ## Errores a evitar
 - Al cambiar de rama o tras un merge con cambios en `schema.prisma`: parar `start:dev` y `npx prisma generate` (un generate con EPERM deja tipos viejos → errores de compilación). El seed de una rama vieja falla contra la BD migrada (categorías `userId` null).

@@ -3,12 +3,31 @@ import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagg
 import { StatisticsService } from './statistics.service';
 import { StatisticsQueryDto } from './dto/statistics-query.dto';
 import { CategoryStatDto, AccountStatDto, MonthlyStatDto } from './dto/statistics-response.dto';
+import { OverviewService } from './overview.service';
+import { OverviewQueryDto } from './dto/overview-query.dto';
+import { StatisticsOverviewDto } from './dto/overview-response.dto';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 
 @ApiTags('statistics')
 @Controller('statistics')
 export class StatisticsController {
-  constructor(private statisticsService: StatisticsService) {}
+  constructor(
+    private statisticsService: StatisticsService,
+    private overviewService: OverviewService,
+  ) {}
+
+  @Get('overview')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Summary, balance series and categories of a period',
+    description: 'Data for the Statistics page: one account or all of them, with an optional comparison period. Transfers are never income or expenses.',
+  })
+  @ApiResponse({ status: 200, type: StatisticsOverviewDto })
+  @ApiResponse({ status: 400, description: 'Invalid dates, time zone or groupBy, only one compare date, or a range over 366 days' })
+  @ApiResponse({ status: 404, description: 'Account not found' })
+  async getOverview(@CurrentUser('id') userId: string, @Query() query: OverviewQueryDto): Promise<StatisticsOverviewDto> {
+    return this.overviewService.getOverview(userId, query);
+  }
 
   @Get('categories')
   @ApiBearerAuth()

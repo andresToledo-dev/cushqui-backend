@@ -213,8 +213,11 @@ The first ADMIN is created from the command line: `npm run invite:admin:dev [ema
 | GET | `/api/v1/statistics/categories` | Expenses by category |
 | GET | `/api/v1/statistics/accounts` | Stats by account |
 | GET | `/api/v1/statistics/monthly` | Monthly stats (last 12 months) |
+| GET | `/api/v1/statistics/overview` | Summary, balance series and categories of a period, with optional comparison |
 
 **Query params:** `from`, `to` (ISO 8601 dates)
+
+**Overview query params:** `from`, `to`, `groupBy` (`day` or `month`) are required; `compareFrom` + `compareTo`, `accountId`, `timeZone` (IANA, default `UTC`) and `currency` (default `EUR`) are optional. Dates need time and offset (`2026-12-01T00:00:00.000Z`); at most 366 days
 
 ### Transfers
 
