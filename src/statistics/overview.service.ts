@@ -3,7 +3,7 @@ import { Prisma, TransactionType } from '@prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
 import { PrismaService } from '../prisma/prisma.service';
 import { GroupBy, OverviewQueryDto } from './dto/overview-query.dto';
-import { OverviewCategoryDto, OverviewPeriodDto, OverviewSummaryDto, StatisticsOverviewDto } from './dto/overview-response.dto';
+import { OverviewAccountDto, OverviewCategoryDto, OverviewPeriodDto, OverviewSummaryDto, StatisticsOverviewDto } from './dto/overview-response.dto';
 import { changeBetween, isValidTimeZone, listPeriods, periodOf, shareOf, toMoney } from './overview.util';
 
 const MAX_RANGE_MS = 366 * 24 * 60 * 60 * 1000;
@@ -25,6 +25,22 @@ interface TotalsRow {
   previousAmount: Decimal;
   previousCount: number;
   previousAfter: Decimal;
+}
+
+interface AccountRow {
+  id: string;
+  name: string;
+  isActive: boolean;
+  balance: Decimal;
+}
+
+/** One row per account and kind, like TotalsRow but only for the period. */
+interface AccountTotalsRow {
+  accountId: string;
+  kind: LedgerKind;
+  amount: Decimal;
+  count: number;
+  after: Decimal;
 }
 
 interface SeriesRow {
@@ -62,7 +78,8 @@ interface Summary {
 export class OverviewService {
   constructor(private prisma: PrismaService) {}
 
-  async getOverview(userId: string, query: OverviewQueryDto): Promise<StatisticsOverviewDto> {
+  /** `profileMonthStartDay`: the one of the user, used when the query does not send monthStartDay. */
+  async getOverview(userId: string, query: OverviewQueryDto, profileMonthStartDay = 1): Promise<StatisticsOverviewDto> {
     const range = this.parseRange(query.from, query.to, 'from', 'to');
     if (!query.compareFrom !== !query.compareTo) {
       throw new BadRequestException('Send both compareFrom and compareTo, or neither');
@@ -74,21 +91,24 @@ export class OverviewService {
       throw new BadRequestException('timeZone must be a valid IANA time zone');
     }
 
+    // Only groups days into months: days themselves always start at the local midnight
+    const monthStartDay = query.groupBy === 'month' ? (query.monthStartDay ?? profileMonthStartDay) : 1;
     const { accountIds, currency } = await this.resolveAccounts(userId, query);
 
-    // One snapshot for the three queries: a transaction saved in between would break the balance equation
-    const [balanceRows, totals, seriesRows, categoryRows] = await this.prisma.$transaction(
+    // One snapshot for all the queries: a transaction saved in between would break the balance equation
+    const [accounts, totals, seriesRows, categoryRows, accountTotals] = await this.prisma.$transaction(
       [
-        this.prisma.$queryRaw<{ balance: Decimal }[]>`
-          SELECT COALESCE(SUM("balance"), 0) AS "balance" FROM "accounts" WHERE "id" = ANY(${accountIds}::text[])`,
+        this.prisma.$queryRaw<AccountRow[]>`
+          SELECT "id", "name", "isActive", "balance" FROM "accounts" WHERE "id" = ANY(${accountIds}::text[])`,
         this.prisma.$queryRaw<TotalsRow[]>(this.totalsSql(accountIds, range, compare)),
-        this.prisma.$queryRaw<SeriesRow[]>(this.seriesSql(accountIds, range, query.groupBy, timeZone)),
+        this.prisma.$queryRaw<SeriesRow[]>(this.seriesSql(accountIds, range, query.groupBy, timeZone, monthStartDay)),
         this.prisma.$queryRaw<CategoryRow[]>(this.categoriesSql(accountIds, range, compare)),
+        this.prisma.$queryRaw<AccountTotalsRow[]>(this.accountTotalsSql(query.accountId ? [] : accountIds, range)),
       ],
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
 
-    const balance = new Decimal(balanceRows[0].balance);
+    const balance = accounts.reduce((sum, account) => sum.add(account.balance), ZERO);
     const current = this.summarize(
       balance,
       totals.map((row) => ({ kind: row.kind, amount: row.amount, count: row.count, after: row.after })),
@@ -111,8 +131,9 @@ export class OverviewService {
           net: changeBetween(current.net, previous.net),
         },
       },
-      series: this.buildSeries(seriesRows, current.openingBalance, range, query.groupBy, timeZone),
+      series: this.buildSeries(seriesRows, current.openingBalance, range, query.groupBy, timeZone, monthStartDay),
       categories: this.buildCategories(categoryRows, current, compare !== null),
+      accounts: query.accountId ? null : this.buildAccounts(accounts, accountTotals),
     };
   }
 
@@ -188,12 +209,46 @@ export class OverviewService {
       GROUP BY "kind"`;
   }
 
-  private seriesSql(accountIds: string[], range: Range, groupBy: GroupBy, timeZone: string): Prisma.Sql {
-    const format = groupBy === 'month' ? 'YYYY-MM' : 'YYYY-MM-DD';
-
-    // Dates are UTC in columns without time zone: first say they are UTC, then move them to the local time
+  /** Each account on its own: a transfer between two of them counts in both, as out of one and into the other. */
+  private accountTotalsSql(accountIds: string[], range: Range): Prisma.Sql {
     return Prisma.sql`
-      SELECT to_char(("at" AT TIME ZONE 'UTC') AT TIME ZONE ${timeZone}::text, ${format}::text) AS "period",
+      SELECT "accountId", "kind",
+             COALESCE(SUM("amount") FILTER (WHERE "at" <= ${utc(range.to)}), 0) AS "amount",
+             (COUNT(*) FILTER (WHERE "at" <= ${utc(range.to)}))::int AS "count",
+             COALESCE(SUM("delta") FILTER (WHERE "at" > ${utc(range.to)}), 0) AS "after"
+      FROM (
+        SELECT "accountId", "transactionDate" AS "at", "type"::text AS "kind", "amount",
+               CASE WHEN "type" = 'INCOME' THEN "amount" ELSE -"amount" END AS "delta"
+        FROM "transactions"
+        WHERE "accountId" = ANY(${accountIds}::text[]) AND "deletedAt" IS NULL AND "transactionDate" >= ${utc(range.from)}
+        UNION ALL
+        SELECT "accountId", "movementDate",
+               CASE WHEN "type" = 'TRANSFER' THEN 'TRANSFER_OUT' ELSE "type"::text END,
+               "amount",
+               CASE WHEN "type" = 'TRANSFER' THEN -"amount" ELSE "amount" END
+        FROM "account_movements"
+        WHERE "accountId" = ANY(${accountIds}::text[]) AND "movementDate" >= ${utc(range.from)}
+        UNION ALL
+        SELECT "toAccountId", "movementDate", 'TRANSFER_IN', "amount", "amount"
+        FROM "account_movements"
+        WHERE "toAccountId" = ANY(${accountIds}::text[]) AND "type" = 'TRANSFER' AND "movementDate" >= ${utc(range.from)}
+      ) AS "ledger"
+      GROUP BY "accountId", "kind"`;
+  }
+
+  private seriesSql(accountIds: string[], range: Range, groupBy: GroupBy, timeZone: string, monthStartDay: number): Prisma.Sql {
+    // Dates are UTC in columns without time zone: first say they are UTC, then move them to the local time.
+    // In local time a cycle always ends at the local midnight, also across daylight saving changes
+    const local = Prisma.sql`(("at" AT TIME ZONE 'UTC') AT TIME ZONE ${timeZone}::text)`;
+    const period =
+      groupBy === 'day'
+        ? Prisma.sql`to_char(${local}, 'YYYY-MM-DD')`
+        : // Back to the 1st of a month (27 Nov - 26 days = 1 Nov), then the month the cycle ends in (same rule as cycleOf)
+          Prisma.sql`to_char(date_trunc('month', ${local} - make_interval(days => ${monthStartDay - 1}::int))
+                     + make_interval(months => ${monthStartDay > 1 ? 1 : 0}::int), 'YYYY-MM')`;
+
+    return Prisma.sql`
+      SELECT ${period} AS "period",
              COALESCE(SUM("amount") FILTER (WHERE "kind" = 'INCOME'), 0) AS "income",
              COALESCE(SUM("amount") FILTER (WHERE "kind" = 'EXPENSE'), 0) AS "expenses",
              SUM("delta") AS "delta"
@@ -267,12 +322,19 @@ export class OverviewService {
     };
   }
 
-  private buildSeries(rows: SeriesRow[], openingBalance: Decimal, range: Range, groupBy: GroupBy, timeZone: string): OverviewPeriodDto[] {
+  private buildSeries(
+    rows: SeriesRow[],
+    openingBalance: Decimal,
+    range: Range,
+    groupBy: GroupBy,
+    timeZone: string,
+    monthStartDay: number,
+  ): OverviewPeriodDto[] {
     const byPeriod = new Map(rows.map((row) => [row.period, row]));
-    const currentPeriod = periodOf(new Date(), groupBy, timeZone);
+    const currentPeriod = periodOf(new Date(), groupBy, timeZone, monthStartDay);
     let balance = openingBalance;
 
-    return listPeriods(range.from, range.to, groupBy, timeZone).map((period) => {
+    return listPeriods(range.from, range.to, groupBy, timeZone, monthStartDay).map((period) => {
       const row = byPeriod.get(period);
       balance = balance.add(row?.delta ?? 0);
       return {
@@ -283,6 +345,30 @@ export class OverviewService {
         closingBalance: period > currentPeriod ? null : toMoney(balance),
       };
     });
+  }
+
+  private buildAccounts(accounts: AccountRow[], totals: AccountTotalsRow[]): OverviewAccountDto[] {
+    return accounts
+      .map((account) => {
+        const rows = totals.filter((row) => row.accountId === account.id);
+        const summary = this.summarize(new Decimal(account.balance), rows);
+        return {
+          account,
+          summary,
+          change: summary.closingBalance.sub(summary.openingBalance),
+          // The CLOSING itself is not activity: it would only add a row of zeros
+          active: rows.some((row) => row.kind !== 'CLOSING' && row.count > 0),
+        };
+      })
+      .filter(
+        ({ account, summary, active }) =>
+          account.isActive || active || !summary.openingBalance.isZero() || !summary.closingBalance.isZero(),
+      )
+      .sort((a, b) => b.change.comparedTo(a.change) || a.account.name.localeCompare(b.account.name))
+      .map(({ account, summary, change }) => {
+        const { transactionCount, ...amounts } = this.toSummaryDto(summary);
+        return { accountId: account.id, name: account.name, isActive: account.isActive, ...amounts, change: toMoney(change) };
+      });
   }
 
   private buildCategories(rows: CategoryRow[], totals: Summary, hasComparison: boolean): OverviewCategoryDto[] {

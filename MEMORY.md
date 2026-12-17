@@ -1,12 +1,12 @@
 # MEMORY.md - Cushqui Backend
 
 ## Estado actual
-- **Tests**: unitarios 268/268 ✅ · e2e 116/116 ✅ (2026-12-13). En dev conviven `test@roto.com` y el seed `test@cushqui.local` (ADMIN) + usuarios de e2e
+- **Tests**: unitarios 300/300 ✅ · e2e 121/121 ✅ (2026-12-17). En dev conviven `test@roto.com` y el seed `test@cushqui.local` (ADMIN) + usuarios de e2e
 - Repo en GitHub (`main` producción en Vercel región `dub1`, `dev` por defecto). Producción: `https://cushqui-backend.vercel.app`
 - Importación Excel en dev completada (`test@roto.com`, luego con datos de prueba). **Carga en producción** (`--prod`, fusionado en `main`): pendiente de que el usuario se registre en la app y lance `npm run import:prod:execute` (~40 min estimados). Tras fusionar la rama de invitaciones, antes: `npm run invite:admin:prod <email>` y registrarse con ese código
 - Fusionados en `dev`/`main`: invitaciones, `NOTIFICATION`, token de integración SHA256, e2e con cuentas propias, `expenseWords`/`incomeWords` por integración NOTIFICATION (obligatorias; ambas listas → N/A). Frontend: pedir y editar las dos listas
 - `feature/interface-chages` fusionada en `dev` y `main` (PR #23, #24): visibilidad de cuentas, `CLOSING`, convertir en transferencia. Frontend: leer y editar `visibleInList`/`balanceVisible`; mostrar `CLOSING`; botón "Es una transferencia"
-- `fix/import-events-numbers` fusionada en `dev` y `main` (PR #25, #26). **Rama actual `feat/changes-stadistics`**: `GET /statistics/overview` para la página Estadísticas. Seguimiento en `docs/feat/changes-stadistics/Following.md`. Ideas aplazadas en `docs/pending.md` (local)
+- `fix/import-events-numbers` (PR #25, #26) y `feat/changes-stadistics` (PR #27, #28; `GET /statistics/overview`) fusionadas en `dev` y `main`. **Rama actual `feat/chages-stadistics`**: desglose `accounts`, scripts de respaldo/copia y meses que empiezan el día de cobro (`monthStartDay`). Seguimiento en `docs/feat/chages-stadistics/Following.md`. En discusión: préstamos (propuesta: cuenta de tipo `LOAN` + transferencias). Ideas aplazadas en `docs/pending.md` (local)
 - Pendiente: decidir la estrategia de e2e (propuesta: BD de test aparte + usuario propio por suite)
 
 ## Decisiones y porque

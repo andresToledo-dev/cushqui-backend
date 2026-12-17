@@ -104,6 +104,24 @@ npm run deploy:prod       # tests → migraciones BD prod → vercel deploy --pr
 npm run db:deploy:prod    # solo migraciones BD prod
 ```
 
+## Respaldo de la base de datos
+
+Necesita las *Command Line Tools* de PostgreSQL 17 (`pg_dump`).
+
+```bash
+npm run db:backup:prod "D:\Respaldos"   # sin carpeta: scripts/imports/
+```
+
+Crea un archivo `.dump` con la estructura y los datos de todas las tablas. Contiene datos personales: guárdalo en un sitio privado fuera de Supabase.
+
+Para restaurarlo en una base PostgreSQL 17 **nueva** (nunca sobre la de producción en uso):
+
+```bash
+pg_restore --clean --if-exists --no-owner --no-privileges --dbname="<URL de la base nueva>" cushqui-prod-<fecha>.dump
+```
+
+Después, cambia `DATABASE_URL` y `DIRECT_URL` donde corresponda. El respaldo no incluye las variables de Vercel ni los secretos de GitHub.
+
 ## Reglas
 - Nunca `migrate dev`, `migrate reset` ni `prisma:seed` contra prod.
 - Nunca escribir contraseñas, tokens ni URLs reales en archivos versionados.
