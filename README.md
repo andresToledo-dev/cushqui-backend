@@ -213,7 +213,7 @@ The first ADMIN is created from the command line: `npm run invite:admin:dev [ema
 | GET | `/api/v1/statistics/categories` | Expenses by category |
 | GET | `/api/v1/statistics/accounts` | Stats by account |
 | GET | `/api/v1/statistics/monthly` | Monthly stats (last 12 months) |
-| GET | `/api/v1/statistics/overview` | Summary, balance series and categories of a period, with optional comparison |
+| GET | `/api/v1/statistics/overview` | Summary, balance series, categories and accounts of a period, with optional comparison |
 
 **Query params:** `from`, `to` (ISO 8601 dates)
 

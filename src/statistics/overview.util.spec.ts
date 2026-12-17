@@ -1,5 +1,5 @@
 import { Decimal } from '@prisma/client/runtime/library';
-import { changeBetween, isValidTimeZone, listPeriods, periodOf, shareOf, toMoney } from './overview.util';
+import { changeBetween, cycleOf, isValidTimeZone, listPeriods, periodOf, shareOf, toMoney } from './overview.util';
 
 describe('overview.util', () => {
   it.each([
@@ -49,5 +49,30 @@ describe('overview.util', () => {
     const months = listPeriods(new Date('2026-01-31T00:00:00Z'), new Date('2026-12-31T23:59:59.999Z'), 'month', 'UTC');
     expect(months).toHaveLength(12);
     expect(months[1]).toBe('2026-02');
+  });
+
+  describe('months that start on another day', () => {
+    it.each([
+      ['2026-11-26', 27, '2026-11'],
+      ['2026-11-27', 27, '2026-12'],
+      ['2026-12-27', 27, '2027-01'],
+      ['2026-02-28', 27, '2026-03'],
+      ['2026-03-26', 27, '2026-03'],
+      ['2026-11-30', 1, '2026-11'],
+      ['2026-12-01', 28, '2026-12'],
+    ])('cycleOf(%s, %d) is %s', (day, monthStartDay, expected) => {
+      expect(cycleOf(day, monthStartDay)).toBe(expected);
+    });
+
+    it('should name the cycle by the local day, not the UTC one', () => {
+      // 00:30 on Apr 27 in Lisbon (summer time) is still Apr 26 in UTC
+      expect(periodOf(new Date('2026-04-26T23:30:00Z'), 'month', 'Europe/Lisbon', 27)).toBe('2026-05');
+      expect(periodOf(new Date('2026-04-26T23:30:00Z'), 'month', 'UTC', 27)).toBe('2026-04');
+    });
+
+    it('should list the 12 cycles of a year', () => {
+      const cycles = listPeriods(new Date('2025-12-27T00:00:00Z'), new Date('2026-12-26T23:59:59.999Z'), 'month', 'Europe/Lisbon', 27);
+      expect(cycles).toEqual(['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map((month) => `2026-${month}`));
+    });
   });
 });

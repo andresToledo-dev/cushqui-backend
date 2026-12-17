@@ -13,9 +13,10 @@ describe('OverviewService', () => {
   const query: OverviewQueryDto = { from: '2026-11-01T00:00:00.000Z', to: '2026-11-03T23:59:59.999Z', groupBy: 'day' };
   const d = (value: number | string) => new Decimal(value);
 
-  /** Rows of the three queries, plus the current balance. */
+  const account = (id: string, balance: number | string, isActive = true) => ({ id, name: id, isActive, balance: d(balance) });
+  /** Rows of the queries, with the current balance in a single account. */
   const mockRows = (balance: number | string, totals: object[] = [], series: object[] = [], categories: object[] = []) =>
-    mockPrisma.$transaction.mockResolvedValue([[{ balance: d(balance) }], totals, series, categories]);
+    mockPrisma.$transaction.mockResolvedValue([[account('acc-1', balance)], totals, series, categories, []]);
   const total = (kind: string, amount: number, after = 0, previousAmount = 0, previousAfter = 0) => ({
     kind,
     amount: d(amount),
@@ -130,9 +131,116 @@ describe('OverviewService', () => {
     ]);
   });
 
+  describe('accounts', () => {
+    const row = (accountId: string, kind: string, amount: number | string, after: number | string = 0, count = 1) => ({
+      accountId,
+      kind,
+      amount: d(amount),
+      count,
+      after: d(after),
+    });
+    const mockAccounts = (accounts: object[], rows: object[]) => mockPrisma.$transaction.mockResolvedValue([accounts, [], [], [], rows]);
+
+    it('should go back from the balance of each account, count its transfers and sort by change', async () => {
+      mockAccounts(
+        [account('C', 70), account('B', 1500), account('A', 6000), account('Idle', 10)],
+        [
+          row('C', 'INCOME', 2000),
+          row('C', 'EXPENSE', 600, -30),
+          row('C', 'TRANSFER_OUT', 1500),
+          row('A', 'TRANSFER_IN', 1000),
+          row('B', 'TRANSFER_IN', 500),
+        ],
+      );
+
+      const { accounts } = await service.getOverview('user-id', query);
+
+      expect(accounts!.map((a) => [a.name, a.openingBalance, a.closingBalance, a.change])).toEqual([
+        ['A', 5000, 6000, 1000],
+        ['B', 1000, 1500, 500],
+        ['Idle', 10, 10, 0],
+        ['C', 200, 100, -100],
+      ]);
+      expect(accounts![3]).toEqual({
+        accountId: 'C',
+        name: 'C',
+        isActive: true,
+        openingBalance: 200,
+        closingBalance: 100,
+        change: -100,
+        income: 2000,
+        expenses: 600,
+        net: 1400,
+        transfersIn: 0,
+        transfersOut: 1500,
+        adjustments: 0,
+        openings: 0,
+      });
+    });
+
+    it('should leave out the closed accounts without activity or balance in the period', async () => {
+      mockAccounts(
+        [account('closing-only', 0, false), account('later', 0, false), account('active', 0), account('had-balance', 0, false), account('emptied', 0, false)],
+        [
+          row('closing-only', 'CLOSING', 0),
+          // Opened and emptied after the period
+          row('later', 'OPENING', 0, 20, 0),
+          row('later', 'EXPENSE', 0, -20, 0),
+          row('had-balance', 'EXPENSE', 0, -50, 0),
+          // Starts and ends at 0, but it was used
+          row('emptied', 'INCOME', 30),
+          row('emptied', 'EXPENSE', 30),
+        ],
+      );
+
+      const { accounts } = await service.getOverview('user-id', query);
+      expect(accounts!.map((a) => a.name)).toEqual(['active', 'emptied', 'had-balance']);
+    });
+
+    it('should be null with accountId', async () => {
+      mockPrisma.account.findFirst.mockResolvedValue({ id: 'acc-1', currency: 'EUR' });
+      expect((await service.getOverview('user-id', { ...query, accountId: 'acc-1' })).accounts).toBeNull();
+    });
+  });
+
+  describe('monthStartDay', () => {
+    const year = { from: '2025-12-27T00:00:00.000Z', to: '2026-12-26T23:59:59.999Z', groupBy: 'month' as const };
+    const sqlOf = () => {
+      const series = mockPrisma.$queryRaw.mock.calls[2][0];
+      return { text: series.strings.join('?'), values: series.values };
+    };
+
+    it('should use the one of the query before the one of the profile', async () => {
+      const { series } = await service.getOverview('user-id', { ...year, monthStartDay: 27 }, 1);
+      expect(series.map((p) => p.period)).toEqual(['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map((m) => `2026-${m}`));
+      expect(sqlOf().values).toEqual(expect.arrayContaining([26, 1]));
+    });
+
+    it('should use the one of the profile without the query one', async () => {
+      const { series } = await service.getOverview('user-id', year, 27);
+      expect(series).toHaveLength(12);
+    });
+
+    it('should not change the days', async () => {
+      const { series } = await service.getOverview('user-id', query, 27);
+      expect(series.map((p) => p.period)).toEqual(['2026-11-01', '2026-11-02', '2026-11-03']);
+      expect(sqlOf().text).toContain("'YYYY-MM-DD'");
+    });
+
+    it('should group calendar months with 1', async () => {
+      const { series } = await service.getOverview('user-id', year, 1);
+      expect(series.map((p) => p.period)).toEqual(['2025-12', ...['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map((m) => `2026-${m}`)]);
+      expect(sqlOf().values).toEqual(expect.arrayContaining([0, 0]));
+    });
+  });
+
   describe('query validation', () => {
     const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: true } });
     const validate = (value: object) => pipe.transform(value, { type: 'query', metatype: OverviewQueryDto });
+
+    it('should read monthStartDay from the query string', async () => {
+      await expect(validate({ ...query, monthStartDay: '27' })).resolves.toMatchObject({ monthStartDay: 27 });
+    });
 
     it('should accept dates with offset', async () => {
       await expect(validate({ ...query, from: '2026-11-01T00:00:00+01:00' })).resolves.toMatchObject({ groupBy: 'day' });
@@ -144,6 +252,9 @@ describe('OverviewService', () => {
       ['a date that does not exist', { from: '2026-02-30T00:00:00Z' }],
       ['another groupBy', { groupBy: 'week' }],
       ['no groupBy', { groupBy: undefined }],
+      ['monthStartDay 0', { monthStartDay: '0' }],
+      ['monthStartDay 29', { monthStartDay: '29' }],
+      ['monthStartDay 2.5', { monthStartDay: '2.5' }],
     ])('should reject %s', async (_label, change) => {
       await expect(validate({ ...query, ...change })).rejects.toMatchObject({ status: 400 });
     });

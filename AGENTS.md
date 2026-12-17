@@ -19,6 +19,11 @@ npm run invite:admin:dev [email]      # invitación ADMIN en BD dev
 npm run invite:admin:prod [email]     # invitación ADMIN en BD prod (.env.production): primer admin de prod
 npm run user:admin:dev <email>        # hace ADMIN a un usuario existente (user:admin:prod en prod)
 
+# Respaldo y datos reales en dev (los archivos contienen datos personales: scripts/imports/ o una carpeta privada)
+npm run db:backup:prod [carpeta]      # respaldo completo con pg_dump 17, solo lee (db:backup:dev para dev). Restaurar: DEPLOY.md
+npm run db:copy-user <email prod> <email dev>          # simulación: sustituir los datos del usuario de dev por los del de prod
+npm run db:copy-user:execute <email prod> <email dev>  # lo hace (copia JSON antes); prod solo se lee; no copia integraciones
+
 # Cuentas cerradas con saldo (anteriores a exigir saldo 0): las deja a 0 con un ADJUSTMENT
 npm run accounts:settle:dev           # simulación, solo lectura (accounts:settle:prod en prod)
 npm run accounts:settle:dev:execute   # lo aplica (copia JSON en scripts/imports/); en prod, solo con confirmación del usuario
@@ -28,7 +33,7 @@ npm run start:dev     # desarrollo con hot reload (BD dev)
 npm run build         # build de producción
 
 # Tests
-npm test              # tests unitarios (268 tests, sin BD)
+npm test              # tests unitarios (300 tests, sin BD)
 npm run test:e2e      # tests e2e (BD dev + seed; abortan si apuntan a prod)
 npm run test:cov      # coverage
 
@@ -154,10 +159,12 @@ common/         # Guards, decorators, filters
 
 ### Resumen de estadísticas (`GET /statistics/overview`)
 
-- `OverviewService` (`src/statistics/overview.service.ts`): agrega en SQL (`$queryRaw` siempre con parámetros), con las tres consultas en un `$transaction` `RepeatableRead` para que saldo y movimientos sean del mismo instante
+- `OverviewService` (`src/statistics/overview.service.ts`): agrega en SQL (`$queryRaw` siempre con parámetros), con todas las consultas en un `$transaction` `RepeatableRead` para que saldo y movimientos sean del mismo instante
 - **Saldo en una fecha** = saldo actual − todo lo posterior. Nunca sumar desde el principio: hay cuentas antiguas sin `OPENING` completo
-- Siempre se cumple `openingBalance + income − expenses + transfersIn − transfersOut + adjustments + openings = closingBalance`. Un `MovementType` nuevo que cambie saldos debe añadirse aquí (`ledgerSql` y `summarize`)
-- Incluye las cuentas cerradas e ignora `visibleInList` y `balanceVisible`. Una transferencia entre dos cuentas de la consulta no aparece en ningún lado
+- Siempre se cumple `openingBalance + income − expenses + transfersIn − transfersOut + adjustments + openings = closingBalance`. Un `MovementType` nuevo que cambie saldos debe añadirse aquí (`ledgerSql`, `accountTotalsSql` y `summarize`)
+- Incluye las cuentas cerradas e ignora `visibleInList` y `balanceVisible`. Una transferencia entre dos cuentas de la consulta no aparece en ningún lado, salvo en `accounts`
+- `accounts` (solo sin `accountId`; si no, `null`): los mismos totales por cuenta, solo del periodo principal. Aquí las transferencias propias cuentan en las dos cuentas (`accountTotalsSql`). Cuentas cerradas solo con actividad o saldo en el periodo; el `CLOSING` por sí solo no es actividad
+- **Mes que empieza el día de cobro** (`User.monthStartDay`, 1–28, por defecto 1; se cambia con `PATCH /users/me` y lo devuelve `/auth/me`): con `groupBy=month`, cada elemento de `series` es un ciclo con el nombre del mes en que termina (con 27, `"2026-12"` = 27 nov – 26 dic, en `timeZone`). El parámetro `monthStartDay` tiene prioridad sobre el perfil. El ciclo se calcula en hora local: el límite es la medianoche local también con cambio de hora (`cycleOf` en `overview.util.ts` y `seriesSql` siguen la misma regla). `from`/`to` los manda el frontend ya ajustados al ciclo; las transacciones conservan su fecha real
 - Las fechas son UTC en columnas sin zona: para agrupar por día local, `(col AT TIME ZONE 'UTC') AT TIME ZONE zona`. Solo zonas con nombre: PostgreSQL lee `+02:00` con el signo contrario
 
 ## Ambientes y despliegue
@@ -193,7 +200,7 @@ Variables (ver `.env.example`): `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET`, `JWT
 
 | Tipo Test | Comando            | Notas                                               |
 | --------- | ------------------ | --------------------------------------------------- |
-| Unit      | `npm test`         | 268 tests, no requiere BD (los corre la CI en cada PR) |
+| Unit      | `npm test`         | 300 tests, no requiere BD (los corre la CI en cada PR) |
 | E2E       | `npm run test:e2e` | BD dev con seed; abortan si `DATABASE_URL` contiene `PROD_DB_REF` |
 | Coverage  | `npm run test:cov` | Salida en `coverage/`                               |
 

@@ -1,4 +1,4 @@
-import { IsIn, IsISO8601, IsNotEmpty, IsOptional, IsString, Length, Matches } from 'class-validator';
+import { IsIn, IsInt, IsISO8601, Max, Min, IsNotEmpty, IsOptional, IsString, Length, Matches } from 'class-validator';
 import { applyDecorators } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
 
@@ -42,6 +42,20 @@ export class OverviewQueryDto {
   @ApiProperty({ enum: GROUP_BY, example: 'day' })
   @IsIn(GROUP_BY)
   groupBy: GroupBy;
+
+  @ApiProperty({
+    example: 27,
+    required: false,
+    minimum: 1,
+    maximum: 28,
+    description:
+      'groupBy=month only: day when each month starts. "2026-12" with 27 = from November 27 to December 26, in timeZone. Default: monthStartDay of the profile',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(28)
+  monthStartDay?: number;
 
   @ApiProperty({ example: 'Europe/Lisbon', required: false, default: 'UTC', description: 'IANA time zone used to group the series' })
   @IsOptional()

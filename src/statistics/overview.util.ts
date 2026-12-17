@@ -36,23 +36,33 @@ export function isValidTimeZone(timeZone: string): boolean {
   }
 }
 
-/** Day (YYYY-MM-DD) or month (YYYY-MM) of an instant in a time zone: same keys as the SQL to_char. */
-export function periodOf(date: Date, groupBy: GroupBy, timeZone: string): string {
+/**
+ * Month (YYYY-MM) of a local day (YYYY-MM-DD) when months start on `monthStartDay`: each one is named
+ * after the month it ends in. With 27, 2026-11-27 → "2026-12" and 2026-11-26 → "2026-11". Same rule as seriesSql.
+ */
+export function cycleOf(day: string, monthStartDay: number): string {
+  const [year, month, dayOfMonth] = day.split('-').map(Number);
+  if (monthStartDay === 1 || dayOfMonth < monthStartDay) return day.slice(0, 7);
+  return month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, '0')}`;
+}
+
+/** Day (YYYY-MM-DD) or month (YYYY-MM) of an instant in a time zone: same keys as the SQL. */
+export function periodOf(date: Date, groupBy: GroupBy, timeZone: string, monthStartDay = 1): string {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
   const part = (type: string) => parts.find((p) => p.type === type)!.value;
-  const month = `${part('year').padStart(4, '0')}-${part('month')}`;
-  return groupBy === 'month' ? month : `${month}-${part('day')}`;
+  const day = `${part('year').padStart(4, '0')}-${part('month')}-${part('day')}`;
+  return groupBy === 'month' ? cycleOf(day, monthStartDay) : day;
 }
 
 /** Every period between two instants, both included, without gaps. */
-export function listPeriods(from: Date, to: Date, groupBy: GroupBy, timeZone: string): string[] {
+export function listPeriods(from: Date, to: Date, groupBy: GroupBy, timeZone: string, monthStartDay = 1): string[] {
   const last = periodOf(to, 'day', timeZone);
   const periods: string[] = [];
   // Calendar days as UTC midnights: no daylight saving changes to care about
   for (let day = Date.parse(periodOf(from, 'day', timeZone)); ; day += DAY_MS) {
     const key = new Date(day).toISOString().slice(0, 10);
     if (key > last) return periods;
-    const period = groupBy === 'month' ? key.slice(0, 7) : key;
+    const period = groupBy === 'month' ? cycleOf(key, monthStartDay) : key;
     if (periods[periods.length - 1] !== period) periods.push(period);
   }
 }

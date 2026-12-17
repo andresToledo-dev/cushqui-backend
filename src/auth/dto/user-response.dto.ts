@@ -15,6 +15,14 @@ export class UserResponseDto {
   @ApiProperty({ enum: UserRole, example: UserRole.USER, description: 'ADMIN can manage invitations' })
   role: UserRole;
 
+  @ApiProperty({
+    example: 27,
+    minimum: 1,
+    maximum: 28,
+    description: 'Day when the month of the user starts (payday). 1 = calendar months. Default of groupBy=month in /statistics/overview',
+  })
+  monthStartDay: number;
+
   @ApiProperty({ example: '2026-01-01T00:00:00.000Z' })
   createdAt: Date;
 
