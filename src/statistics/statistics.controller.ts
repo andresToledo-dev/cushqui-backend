@@ -19,7 +19,7 @@ export class StatisticsController {
   @Get('overview')
   @ApiBearerAuth()
   @ApiOperation({
-    summary: 'Summary, balance series and categories of a period',
+    summary: 'Summary, balance series, categories and accounts of a period',
     description: 'Data for the Statistics page: one account or all of them, with an optional comparison period. Transfers are never income or expenses.',
   })
   @ApiResponse({ status: 200, type: StatisticsOverviewDto })

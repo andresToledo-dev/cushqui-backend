@@ -28,7 +28,7 @@ npm run start:dev     # desarrollo con hot reload (BD dev)
 npm run build         # build de producción
 
 # Tests
-npm test              # tests unitarios (268 tests, sin BD)
+npm test              # tests unitarios (271 tests, sin BD)
 npm run test:e2e      # tests e2e (BD dev + seed; abortan si apuntan a prod)
 npm run test:cov      # coverage
 
@@ -154,10 +154,11 @@ common/         # Guards, decorators, filters
 
 ### Resumen de estadísticas (`GET /statistics/overview`)
 
-- `OverviewService` (`src/statistics/overview.service.ts`): agrega en SQL (`$queryRaw` siempre con parámetros), con las tres consultas en un `$transaction` `RepeatableRead` para que saldo y movimientos sean del mismo instante
+- `OverviewService` (`src/statistics/overview.service.ts`): agrega en SQL (`$queryRaw` siempre con parámetros), con todas las consultas en un `$transaction` `RepeatableRead` para que saldo y movimientos sean del mismo instante
 - **Saldo en una fecha** = saldo actual − todo lo posterior. Nunca sumar desde el principio: hay cuentas antiguas sin `OPENING` completo
-- Siempre se cumple `openingBalance + income − expenses + transfersIn − transfersOut + adjustments + openings = closingBalance`. Un `MovementType` nuevo que cambie saldos debe añadirse aquí (`ledgerSql` y `summarize`)
-- Incluye las cuentas cerradas e ignora `visibleInList` y `balanceVisible`. Una transferencia entre dos cuentas de la consulta no aparece en ningún lado
+- Siempre se cumple `openingBalance + income − expenses + transfersIn − transfersOut + adjustments + openings = closingBalance`. Un `MovementType` nuevo que cambie saldos debe añadirse aquí (`ledgerSql`, `accountTotalsSql` y `summarize`)
+- Incluye las cuentas cerradas e ignora `visibleInList` y `balanceVisible`. Una transferencia entre dos cuentas de la consulta no aparece en ningún lado, salvo en `accounts`
+- `accounts` (solo sin `accountId`; si no, `null`): los mismos totales por cuenta, solo del periodo principal. Aquí las transferencias propias cuentan en las dos cuentas (`accountTotalsSql`). Cuentas cerradas solo con actividad o saldo en el periodo; el `CLOSING` por sí solo no es actividad
 - Las fechas son UTC en columnas sin zona: para agrupar por día local, `(col AT TIME ZONE 'UTC') AT TIME ZONE zona`. Solo zonas con nombre: PostgreSQL lee `+02:00` con el signo contrario
 
 ## Ambientes y despliegue
@@ -193,7 +194,7 @@ Variables (ver `.env.example`): `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET`, `JWT
 
 | Tipo Test | Comando            | Notas                                               |
 | --------- | ------------------ | --------------------------------------------------- |
-| Unit      | `npm test`         | 268 tests, no requiere BD (los corre la CI en cada PR) |
+| Unit      | `npm test`         | 271 tests, no requiere BD (los corre la CI en cada PR) |
 | E2E       | `npm run test:e2e` | BD dev con seed; abortan si `DATABASE_URL` contiene `PROD_DB_REF` |
 | Coverage  | `npm run test:cov` | Salida en `coverage/`                               |
 

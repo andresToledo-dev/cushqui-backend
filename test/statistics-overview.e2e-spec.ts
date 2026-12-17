@@ -23,8 +23,8 @@ describe("Statistics overview (e2e)", () => {
 
   const open = async (name: string, balance: number, currency = "EUR") =>
     (await call("post", "/accounts", { name, type: "BANK", currency, balance, openingDate: "2026-09-10T10:00:00Z" }, 201)).id;
-  const transact = async (accountId: string, type: string, amount: number, transactionDate: string, category: object = {}) =>
-    (await call("post", "/transactions", { accountId, type, amount, currency: "EUR", transactionDate, ...category }, 201)).id;
+  const transact = async (accountId: string, type: string, amount: number, transactionDate: string, category: object = {}, currency = "EUR") =>
+    (await call("post", "/transactions", { accountId, type, amount, currency, transactionDate, ...category }, 201)).id;
 
   const expectBalanced = (s: any) =>
     expect(s.openingBalance + s.income - s.expenses + s.transfersIn - s.transfersOut + s.adjustments + s.openings).toBeCloseTo(s.closingBalance, 6);
@@ -179,6 +179,55 @@ describe("Statistics overview (e2e)", () => {
     const before = await overview({ ...NOVEMBER, ...OCTOBER });
     await call("patch", `/accounts/${a}`, { balanceVisible: false, visibleInList: false }, 200);
     expect(await overview({ ...NOVEMBER, ...OCTOBER })).toEqual(before);
+  });
+
+  describe("accounts", () => {
+    const sum = (accounts: any[], field: string) => accounts.reduce((total, account) => total + account[field], 0);
+
+    it("should show in which accounts the savings ended up", async () => {
+      // Own currency: the totals of the other tests do not change
+      const [accountA, accountB, accountC, unused] = [await open("A", 5000, "GBP"), await open("B", 1000, "GBP"), await open("C", 200, "GBP"), await open("Unused", 10, "GBP")];
+      await transact(unused, "EXPENSE", 10, "2026-10-05T10:00:00Z", {}, "GBP");
+      await call("delete", `/accounts/${unused}`, undefined, 204);
+      await transact(accountC, "INCOME", 2000, "2026-11-02T10:00:00Z", {}, "GBP");
+      await transact(accountC, "EXPENSE", 600, "2026-11-03T10:00:00Z", {}, "GBP");
+      const transfer = (toAccountId: string, amount: number, date: string) =>
+        call("post", "/transfers", { fromAccountId: accountC, toAccountId, amount, currency: "GBP", date }, 201);
+      await transfer(accountA, 1000, "2026-11-04T10:00:00Z");
+      await transfer(accountB, 500, "2026-11-05T10:00:00Z");
+      // After the period
+      await transfer(accountA, 30, "2026-12-01T10:00:00Z");
+      await call("patch", `/accounts/${accountB}`, { balanceVisible: false, visibleInList: false }, 200);
+
+      const { accounts, summary } = await overview({ ...NOVEMBER, currency: "GBP" });
+
+      const none = { income: 0, expenses: 0, net: 0, transfersIn: 0, transfersOut: 0, adjustments: 0, openings: 0, isActive: true };
+      expect(accounts).toEqual([
+        { ...none, accountId: accountA, name: "A", openingBalance: 5000, closingBalance: 6000, change: 1000, transfersIn: 1000 },
+        { ...none, accountId: accountB, name: "B", openingBalance: 1000, closingBalance: 1500, change: 500, transfersIn: 500 },
+        { ...none, accountId: accountC, name: "C", openingBalance: 200, closingBalance: 100, change: -100, income: 2000, expenses: 600, net: 1400, transfersOut: 1500 },
+      ]);
+      accounts.forEach(expectBalanced);
+      expect(summary).toMatchObject({ net: 1400, transfersIn: 0, transfersOut: 0 });
+      expect(sum(accounts, "change")).toBe(summary.closingBalance - summary.openingBalance);
+      expect(sum(accounts, "transfersIn")).toBe(sum(accounts, "transfersOut"));
+      // Before the period it was used: October shows it
+      expect((await overview({ from: OCTOBER.compareFrom, to: OCTOBER.compareTo, groupBy: "day", currency: "GBP" })).accounts).toContainEqual({
+        ...none, accountId: unused, name: "Unused", isActive: false, openingBalance: 10, closingBalance: 0, change: -10, expenses: 10, net: -10,
+      });
+    }, 60000);
+
+    it("should match the summary and the same account on its own", async () => {
+      const { accounts, summary } = await overview({ ...NOVEMBER, ...OCTOBER });
+
+      expect(accounts.map((account: any) => account.accountId)).toEqual([b, a, closed]);
+      expect(sum(accounts, "change")).toBeCloseTo(summary.closingBalance - summary.openingBalance, 6);
+      for (const { accountId, name, isActive, change, ...amounts } of accounts) {
+        const alone = await overview({ ...NOVEMBER, accountId });
+        expect(alone.accounts).toBeNull();
+        expect(alone.summary).toMatchObject(amounts);
+      }
+    }, 30000);
   });
 
   it("should only use the accounts of the currency", async () => {

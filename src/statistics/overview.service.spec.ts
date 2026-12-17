@@ -13,9 +13,10 @@ describe('OverviewService', () => {
   const query: OverviewQueryDto = { from: '2026-11-01T00:00:00.000Z', to: '2026-11-03T23:59:59.999Z', groupBy: 'day' };
   const d = (value: number | string) => new Decimal(value);
 
-  /** Rows of the three queries, plus the current balance. */
+  const account = (id: string, balance: number | string, isActive = true) => ({ id, name: id, isActive, balance: d(balance) });
+  /** Rows of the queries, with the current balance in a single account. */
   const mockRows = (balance: number | string, totals: object[] = [], series: object[] = [], categories: object[] = []) =>
-    mockPrisma.$transaction.mockResolvedValue([[{ balance: d(balance) }], totals, series, categories]);
+    mockPrisma.$transaction.mockResolvedValue([[account('acc-1', balance)], totals, series, categories, []]);
   const total = (kind: string, amount: number, after = 0, previousAmount = 0, previousAfter = 0) => ({
     kind,
     amount: d(amount),
@@ -128,6 +129,78 @@ describe('OverviewService', () => {
       { subcategoryId: 's1', name: 's1', amount: 30, percentage: 75, previousAmount: null, change: null },
       { subcategoryId: null, name: null, amount: 10, percentage: 25, previousAmount: null, change: null },
     ]);
+  });
+
+  describe('accounts', () => {
+    const row = (accountId: string, kind: string, amount: number | string, after: number | string = 0, count = 1) => ({
+      accountId,
+      kind,
+      amount: d(amount),
+      count,
+      after: d(after),
+    });
+    const mockAccounts = (accounts: object[], rows: object[]) => mockPrisma.$transaction.mockResolvedValue([accounts, [], [], [], rows]);
+
+    it('should go back from the balance of each account, count its transfers and sort by change', async () => {
+      mockAccounts(
+        [account('C', 70), account('B', 1500), account('A', 6000), account('Idle', 10)],
+        [
+          row('C', 'INCOME', 2000),
+          row('C', 'EXPENSE', 600, -30),
+          row('C', 'TRANSFER_OUT', 1500),
+          row('A', 'TRANSFER_IN', 1000),
+          row('B', 'TRANSFER_IN', 500),
+        ],
+      );
+
+      const { accounts } = await service.getOverview('user-id', query);
+
+      expect(accounts!.map((a) => [a.name, a.openingBalance, a.closingBalance, a.change])).toEqual([
+        ['A', 5000, 6000, 1000],
+        ['B', 1000, 1500, 500],
+        ['Idle', 10, 10, 0],
+        ['C', 200, 100, -100],
+      ]);
+      expect(accounts![3]).toEqual({
+        accountId: 'C',
+        name: 'C',
+        isActive: true,
+        openingBalance: 200,
+        closingBalance: 100,
+        change: -100,
+        income: 2000,
+        expenses: 600,
+        net: 1400,
+        transfersIn: 0,
+        transfersOut: 1500,
+        adjustments: 0,
+        openings: 0,
+      });
+    });
+
+    it('should leave out the closed accounts without activity or balance in the period', async () => {
+      mockAccounts(
+        [account('closing-only', 0, false), account('later', 0, false), account('active', 0), account('had-balance', 0, false), account('emptied', 0, false)],
+        [
+          row('closing-only', 'CLOSING', 0),
+          // Opened and emptied after the period
+          row('later', 'OPENING', 0, 20, 0),
+          row('later', 'EXPENSE', 0, -20, 0),
+          row('had-balance', 'EXPENSE', 0, -50, 0),
+          // Starts and ends at 0, but it was used
+          row('emptied', 'INCOME', 30),
+          row('emptied', 'EXPENSE', 30),
+        ],
+      );
+
+      const { accounts } = await service.getOverview('user-id', query);
+      expect(accounts!.map((a) => a.name)).toEqual(['active', 'emptied', 'had-balance']);
+    });
+
+    it('should be null with accountId', async () => {
+      mockPrisma.account.findFirst.mockResolvedValue({ id: 'acc-1', currency: 'EUR' });
+      expect((await service.getOverview('user-id', { ...query, accountId: 'acc-1' })).accounts).toBeNull();
+    });
   });
 
   describe('query validation', () => {

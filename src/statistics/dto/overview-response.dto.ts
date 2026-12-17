@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, OmitType } from '@nestjs/swagger';
 import { TransactionType } from '@prisma/client';
 
 export class OverviewChangeDto {
@@ -123,6 +123,27 @@ export class OverviewCategoryDto {
   subcategories: OverviewSubcategoryDto[];
 }
 
+/** Same amounts as the summary, for one account. */
+export class OverviewAccountDto extends OmitType(OverviewSummaryDto, ['transactionCount', 'transfersIn', 'transfersOut'] as const) {
+  @ApiProperty({ example: 'uuid' })
+  accountId: string;
+
+  @ApiProperty({ example: 'Cuenta C' })
+  name: string;
+
+  @ApiProperty({ example: true, description: 'False: closed account' })
+  isActive: boolean;
+
+  @ApiProperty({ example: 650, description: 'closingBalance - openingBalance' })
+  change: number;
+
+  @ApiProperty({ example: 500, description: 'Includes the transfers from other accounts of the user, which are 0 in the summary' })
+  transfersIn: number;
+
+  @ApiProperty({ example: 0, description: 'Includes the transfers to other accounts of the user, which are 0 in the summary' })
+  transfersOut: number;
+}
+
 export class StatisticsOverviewDto {
   @ApiProperty({ example: 'EUR' })
   currency: string;
@@ -138,4 +159,12 @@ export class StatisticsOverviewDto {
 
   @ApiProperty({ type: [OverviewCategoryDto], description: 'EXPENSE and INCOME, by amount descending' })
   categories: OverviewCategoryDto[];
+
+  @ApiProperty({
+    type: [OverviewAccountDto],
+    nullable: true,
+    description:
+      'Every account of the currency, by change descending, only for the main period. Closed accounts only with activity or balance in it. Null with accountId',
+  })
+  accounts: OverviewAccountDto[] | null;
 }
