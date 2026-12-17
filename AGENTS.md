@@ -19,6 +19,11 @@ npm run invite:admin:dev [email]      # invitación ADMIN en BD dev
 npm run invite:admin:prod [email]     # invitación ADMIN en BD prod (.env.production): primer admin de prod
 npm run user:admin:dev <email>        # hace ADMIN a un usuario existente (user:admin:prod en prod)
 
+# Respaldo y datos reales en dev (los archivos contienen datos personales: scripts/imports/ o una carpeta privada)
+npm run db:backup:prod [carpeta]      # respaldo completo con pg_dump 17, solo lee (db:backup:dev para dev). Restaurar: DEPLOY.md
+npm run db:copy-user <email prod> <email dev>          # simulación: sustituir los datos del usuario de dev por los del de prod
+npm run db:copy-user:execute <email prod> <email dev>  # lo hace (copia JSON antes); prod solo se lee; no copia integraciones
+
 # Cuentas cerradas con saldo (anteriores a exigir saldo 0): las deja a 0 con un ADJUSTMENT
 npm run accounts:settle:dev           # simulación, solo lectura (accounts:settle:prod en prod)
 npm run accounts:settle:dev:execute   # lo aplica (copia JSON en scripts/imports/); en prod, solo con confirmación del usuario
