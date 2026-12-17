@@ -78,7 +78,8 @@ interface Summary {
 export class OverviewService {
   constructor(private prisma: PrismaService) {}
 
-  async getOverview(userId: string, query: OverviewQueryDto): Promise<StatisticsOverviewDto> {
+  /** `profileMonthStartDay`: the one of the user, used when the query does not send monthStartDay. */
+  async getOverview(userId: string, query: OverviewQueryDto, profileMonthStartDay = 1): Promise<StatisticsOverviewDto> {
     const range = this.parseRange(query.from, query.to, 'from', 'to');
     if (!query.compareFrom !== !query.compareTo) {
       throw new BadRequestException('Send both compareFrom and compareTo, or neither');
@@ -90,6 +91,8 @@ export class OverviewService {
       throw new BadRequestException('timeZone must be a valid IANA time zone');
     }
 
+    // Only groups days into months: days themselves always start at the local midnight
+    const monthStartDay = query.groupBy === 'month' ? (query.monthStartDay ?? profileMonthStartDay) : 1;
     const { accountIds, currency } = await this.resolveAccounts(userId, query);
 
     // One snapshot for all the queries: a transaction saved in between would break the balance equation
@@ -98,7 +101,7 @@ export class OverviewService {
         this.prisma.$queryRaw<AccountRow[]>`
           SELECT "id", "name", "isActive", "balance" FROM "accounts" WHERE "id" = ANY(${accountIds}::text[])`,
         this.prisma.$queryRaw<TotalsRow[]>(this.totalsSql(accountIds, range, compare)),
-        this.prisma.$queryRaw<SeriesRow[]>(this.seriesSql(accountIds, range, query.groupBy, timeZone)),
+        this.prisma.$queryRaw<SeriesRow[]>(this.seriesSql(accountIds, range, query.groupBy, timeZone, monthStartDay)),
         this.prisma.$queryRaw<CategoryRow[]>(this.categoriesSql(accountIds, range, compare)),
         this.prisma.$queryRaw<AccountTotalsRow[]>(this.accountTotalsSql(query.accountId ? [] : accountIds, range)),
       ],
@@ -128,7 +131,7 @@ export class OverviewService {
           net: changeBetween(current.net, previous.net),
         },
       },
-      series: this.buildSeries(seriesRows, current.openingBalance, range, query.groupBy, timeZone),
+      series: this.buildSeries(seriesRows, current.openingBalance, range, query.groupBy, timeZone, monthStartDay),
       categories: this.buildCategories(categoryRows, current, compare !== null),
       accounts: query.accountId ? null : this.buildAccounts(accounts, accountTotals),
     };
@@ -233,12 +236,19 @@ export class OverviewService {
       GROUP BY "accountId", "kind"`;
   }
 
-  private seriesSql(accountIds: string[], range: Range, groupBy: GroupBy, timeZone: string): Prisma.Sql {
-    const format = groupBy === 'month' ? 'YYYY-MM' : 'YYYY-MM-DD';
+  private seriesSql(accountIds: string[], range: Range, groupBy: GroupBy, timeZone: string, monthStartDay: number): Prisma.Sql {
+    // Dates are UTC in columns without time zone: first say they are UTC, then move them to the local time.
+    // In local time a cycle always ends at the local midnight, also across daylight saving changes
+    const local = Prisma.sql`(("at" AT TIME ZONE 'UTC') AT TIME ZONE ${timeZone}::text)`;
+    const period =
+      groupBy === 'day'
+        ? Prisma.sql`to_char(${local}, 'YYYY-MM-DD')`
+        : // Back to the 1st of a month (27 Nov - 26 days = 1 Nov), then the month the cycle ends in (same rule as cycleOf)
+          Prisma.sql`to_char(date_trunc('month', ${local} - make_interval(days => ${monthStartDay - 1}::int))
+                     + make_interval(months => ${monthStartDay > 1 ? 1 : 0}::int), 'YYYY-MM')`;
 
-    // Dates are UTC in columns without time zone: first say they are UTC, then move them to the local time
     return Prisma.sql`
-      SELECT to_char(("at" AT TIME ZONE 'UTC') AT TIME ZONE ${timeZone}::text, ${format}::text) AS "period",
+      SELECT ${period} AS "period",
              COALESCE(SUM("amount") FILTER (WHERE "kind" = 'INCOME'), 0) AS "income",
              COALESCE(SUM("amount") FILTER (WHERE "kind" = 'EXPENSE'), 0) AS "expenses",
              SUM("delta") AS "delta"
@@ -312,12 +322,19 @@ export class OverviewService {
     };
   }
 
-  private buildSeries(rows: SeriesRow[], openingBalance: Decimal, range: Range, groupBy: GroupBy, timeZone: string): OverviewPeriodDto[] {
+  private buildSeries(
+    rows: SeriesRow[],
+    openingBalance: Decimal,
+    range: Range,
+    groupBy: GroupBy,
+    timeZone: string,
+    monthStartDay: number,
+  ): OverviewPeriodDto[] {
     const byPeriod = new Map(rows.map((row) => [row.period, row]));
-    const currentPeriod = periodOf(new Date(), groupBy, timeZone);
+    const currentPeriod = periodOf(new Date(), groupBy, timeZone, monthStartDay);
     let balance = openingBalance;
 
-    return listPeriods(range.from, range.to, groupBy, timeZone).map((period) => {
+    return listPeriods(range.from, range.to, groupBy, timeZone, monthStartDay).map((period) => {
       const row = byPeriod.get(period);
       balance = balance.add(row?.delta ?? 0);
       return {

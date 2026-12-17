@@ -23,10 +23,10 @@ export class StatisticsController {
     description: 'Data for the Statistics page: one account or all of them, with an optional comparison period. Transfers are never income or expenses.',
   })
   @ApiResponse({ status: 200, type: StatisticsOverviewDto })
-  @ApiResponse({ status: 400, description: 'Invalid dates, time zone or groupBy, only one compare date, or a range over 366 days' })
+  @ApiResponse({ status: 400, description: 'Invalid dates, time zone, groupBy or monthStartDay, only one compare date, or a range over 366 days' })
   @ApiResponse({ status: 404, description: 'Account not found' })
-  async getOverview(@CurrentUser('id') userId: string, @Query() query: OverviewQueryDto): Promise<StatisticsOverviewDto> {
-    return this.overviewService.getOverview(userId, query);
+  async getOverview(@CurrentUser() user: { id: string; monthStartDay: number }, @Query() query: OverviewQueryDto): Promise<StatisticsOverviewDto> {
+    return this.overviewService.getOverview(user.id, query, user.monthStartDay);
   }
 
   @Get('categories')

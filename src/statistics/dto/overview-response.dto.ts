@@ -64,7 +64,7 @@ export class OverviewComparisonDto {
 }
 
 export class OverviewPeriodDto {
-  @ApiProperty({ example: '2026-12-01', description: 'YYYY-MM-DD (day) or YYYY-MM (month), in timeZone' })
+  @ApiProperty({ example: '2026-12-01', description: 'YYYY-MM-DD (day) or YYYY-MM (month), in timeZone. With monthStartDay > 1 a month is named after the month it ends in' })
   period: string;
 
   @ApiProperty({ example: 0 })

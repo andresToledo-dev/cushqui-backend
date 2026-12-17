@@ -72,6 +72,8 @@ model User {
   passwordHash String
   name         String
   role         UserRole @default(USER)
+  /// Day (1-28) when the user's month starts, e.g. payday. 1 = calendar months. CHECK in the migration
+  monthStartDay Int     @default(1)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

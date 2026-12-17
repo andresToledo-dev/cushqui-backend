@@ -203,9 +203,44 @@ describe('OverviewService', () => {
     });
   });
 
+  describe('monthStartDay', () => {
+    const year = { from: '2025-12-27T00:00:00.000Z', to: '2026-12-26T23:59:59.999Z', groupBy: 'month' as const };
+    const sqlOf = () => {
+      const series = mockPrisma.$queryRaw.mock.calls[2][0];
+      return { text: series.strings.join('?'), values: series.values };
+    };
+
+    it('should use the one of the query before the one of the profile', async () => {
+      const { series } = await service.getOverview('user-id', { ...year, monthStartDay: 27 }, 1);
+      expect(series.map((p) => p.period)).toEqual(['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map((m) => `2026-${m}`));
+      expect(sqlOf().values).toEqual(expect.arrayContaining([26, 1]));
+    });
+
+    it('should use the one of the profile without the query one', async () => {
+      const { series } = await service.getOverview('user-id', year, 27);
+      expect(series).toHaveLength(12);
+    });
+
+    it('should not change the days', async () => {
+      const { series } = await service.getOverview('user-id', query, 27);
+      expect(series.map((p) => p.period)).toEqual(['2026-11-01', '2026-11-02', '2026-11-03']);
+      expect(sqlOf().text).toContain("'YYYY-MM-DD'");
+    });
+
+    it('should group calendar months with 1', async () => {
+      const { series } = await service.getOverview('user-id', year, 1);
+      expect(series.map((p) => p.period)).toEqual(['2025-12', ...['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map((m) => `2026-${m}`)]);
+      expect(sqlOf().values).toEqual(expect.arrayContaining([0, 0]));
+    });
+  });
+
   describe('query validation', () => {
     const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: true } });
     const validate = (value: object) => pipe.transform(value, { type: 'query', metatype: OverviewQueryDto });
+
+    it('should read monthStartDay from the query string', async () => {
+      await expect(validate({ ...query, monthStartDay: '27' })).resolves.toMatchObject({ monthStartDay: 27 });
+    });
 
     it('should accept dates with offset', async () => {
       await expect(validate({ ...query, from: '2026-11-01T00:00:00+01:00' })).resolves.toMatchObject({ groupBy: 'day' });
@@ -217,6 +252,9 @@ describe('OverviewService', () => {
       ['a date that does not exist', { from: '2026-02-30T00:00:00Z' }],
       ['another groupBy', { groupBy: 'week' }],
       ['no groupBy', { groupBy: undefined }],
+      ['monthStartDay 0', { monthStartDay: '0' }],
+      ['monthStartDay 29', { monthStartDay: '29' }],
+      ['monthStartDay 2.5', { monthStartDay: '2.5' }],
     ])('should reject %s', async (_label, change) => {
       await expect(validate({ ...query, ...change })).rejects.toMatchObject({ status: 400 });
     });
